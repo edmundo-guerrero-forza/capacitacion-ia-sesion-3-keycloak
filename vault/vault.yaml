@@ -1,0 +1,344 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-init-sql
+  namespace: vault
+data:
+  init.sql: |
+    CREATE TABLE vault_kv_store (
+      parent_path TEXT COLLATE "C" NOT NULL,
+      path        TEXT COLLATE "C",
+      key         TEXT COLLATE "C",
+      value       BYTEA,
+      CONSTRAINT pkey PRIMARY KEY (path, key)
+    );
+
+    CREATE INDEX parent_path_idx ON vault_kv_store (parent_path);
+
+
+    CREATE TABLE vault_ha_locks (
+      ha_key                                      TEXT COLLATE "C" NOT NULL,
+      ha_identity                                 TEXT COLLATE "C" NOT NULL,
+      ha_value                                    TEXT COLLATE "C",
+      valid_until                                 TIMESTAMP WITH TIME ZONE NOT NULL,
+      CONSTRAINT ha_key PRIMARY KEY (ha_key)
+    );
+
+    CREATE FUNCTION vault_kv_put(_parent_path TEXT, _path TEXT, _key TEXT, _value BYTEA) RETURNS VOID AS
+    $$
+    BEGIN
+        LOOP
+            -- first try to update the key
+            UPDATE vault_kv_store
+              SET (parent_path, path, key, value) = (_parent_path, _path, _key, _value)
+              WHERE _path = path AND key = _key;
+            IF found THEN
+                RETURN;
+            END IF;
+            -- not there, so try to insert the key
+            -- if someone else inserts the same key concurrently,
+            -- we could get a unique-key failure
+            BEGIN
+                INSERT INTO vault_kv_store (parent_path, path, key, value)
+                  VALUES (_parent_path, _path, _key, _value);
+                RETURN;
+            EXCEPTION WHEN unique_violation THEN
+                -- Do nothing, and loop to try the UPDATE again.
+            END;
+        END LOOP;
+    END;
+    $$
+    LANGUAGE plpgsql;
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-init-sh
+  namespace: vault
+data:
+  init.sh: |
+    CREATE TABLE vault_kv_store (
+      parent_path TEXT COLLATE "C" NOT NULL,
+      path        TEXT COLLATE "C",
+      key         TEXT COLLATE "C",
+      value       BYTEA,
+      CONSTRAINT pkey PRIMARY KEY (path, key)
+    );
+
+    CREATE INDEX parent_path_idx ON vault_kv_store (parent_path);
+
+
+    CREATE TABLE vault_ha_locks (
+      ha_key                                      TEXT COLLATE "C" NOT NULL,
+      ha_identity                                 TEXT COLLATE "C" NOT NULL,
+      ha_value                                    TEXT COLLATE "C",
+      valid_until                                 TIMESTAMP WITH TIME ZONE NOT NULL,
+      CONSTRAINT ha_key PRIMARY KEY (ha_key)
+    );
+
+    CREATE FUNCTION vault_kv_put(_parent_path TEXT, _path TEXT, _key TEXT, _value BYTEA) RETURNS VOID AS
+    $$
+    BEGIN
+        LOOP
+            -- first try to update the key
+            UPDATE vault_kv_store
+              SET (parent_path, path, key, value) = (_parent_path, _path, _key, _value)
+              WHERE _path = path AND key = _key;
+            IF found THEN
+                RETURN;
+            END IF;
+            -- not there, so try to insert the key
+            -- if someone else inserts the same key concurrently,
+            -- we could get a unique-key failure
+            BEGIN
+                INSERT INTO vault_kv_store (parent_path, path, key, value)
+                  VALUES (_parent_path, _path, _key, _value);
+                RETURN;
+            EXCEPTION WHEN unique_violation THEN
+                -- Do nothing, and loop to try the UPDATE again.
+            END;
+        END LOOP;
+    END;
+    $$
+    LANGUAGE plpgsql;
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgresql-vault-efs
+  namespace: vault
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgresql-vault-efs-bk
+  namespace: vault
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: standard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgresql-vault
+  namespace: vault
+  labels:
+    app: postgresql-vault
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgresql-vault
+  template:
+    metadata:
+      labels:
+        app: postgresql-vault
+    spec:
+      securityContext:
+        fsGroup: 999  # Dentro del rango definido en el StorageClass
+      containers:
+        - name: postgres
+          image: docker.io/postgres:17.6-bookworm
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: vault
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  key: password
+                  name: admin-pass-postgresql
+            - name: POSTGRES_DB
+              value: vault
+            - name: POSTGRES_LOG_STATEMENT
+              value: all
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgresql-vault-efs
+              mountPath: /var/lib/postgresql/data
+            - name: postgres-storage-bk
+              mountPath: /var/lib/postgresql-backup/data
+            - name: vault-init-sql
+              mountPath: /docker-entrypoint-initdb.d/init.sql
+              subPath: init.sql
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 300m
+              memory: 512Mi
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "vault"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "vault"]
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 3
+          securityContext:
+            runAsUser: 999
+            runAsGroup: 999
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: postgresql-vault-efs
+          persistentVolumeClaim:
+            claimName: postgresql-vault-efs
+        - name: postgres-storage-bk
+          persistentVolumeClaim:
+            claimName: postgresql-vault-efs-bk
+        - name: vault-init-sql
+          configMap:
+            name: vault-init-sql
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: postgresql-vault
+  name: postgresql-vault
+  namespace: vault
+spec:
+  selector:
+    app: postgresql-vault
+  ports:
+    - protocol: TCP
+      port: 5432
+      targetPort: 5432
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: vault
+  labels:
+    app: vault
+  name: vault-discovery
+spec:
+  selector:
+    app: vault
+  clusterIP: None
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vault
+  namespace: vault
+spec:
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  podManagementPolicy: OrderedReady
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: vault
+  serviceName: vault-discovery
+  template:
+    metadata:
+      labels:
+        app: vault
+      namespace: vault
+    spec:
+      containers:
+        - args:
+            - start
+          env:
+            - name: KEYCLOAK_URL
+              value: http://localhost:8080
+            - name: KEYCLOAK_REALM
+              value: vault-realm
+            - name: KEYCLOAK_CLIENT_ID
+              value: vault
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: client-secret
+                  name: vault-client-secret
+            - name: VAULT_ADDR_PUBLIC
+              value: http://localhost:8200
+          image: hashicorp/vault:1.15.2
+          imagePullPolicy: IfNotPresent
+          livenessProbe:
+            failureThreshold: 6
+            httpGet:
+              path: /health/live
+              port: 9000
+              scheme: HTTP
+            initialDelaySeconds: 200
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          name: vault
+          ports:
+            - containerPort: 8200
+              name: http
+              protocol: TCP
+            - containerPort: 8243
+              name: https
+              protocol: TCP
+          readinessProbe:
+            failureThreshold: 6
+            httpGet:
+              path: /health/ready
+              port: 9000
+              scheme: HTTP
+            initialDelaySeconds: 180
+            periodSeconds: 10
+            successThreshold: 1
+            timeoutSeconds: 1
+          resources:
+            limits:
+              cpu: '1'
+              memory: 1536Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+          startupProbe:
+            failureThreshold: 600
+            httpGet:
+              path: /health/started
+              port: 9000
+              scheme: HTTP
+            periodSeconds: 1
+            successThreshold: 1
+            timeoutSeconds: 1
+          terminationMessagePath: /dev/termination-log
+          terminationMessagePolicy: File
+      volumes:
+        - name: vault-init-sh
+          configMap:
+            name: vault-init-sh
+      dnsPolicy: ClusterFirst
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30
+  updateStrategy:
+    rollingUpdate:
+      partition: 0
+    type: RollingUpdate
