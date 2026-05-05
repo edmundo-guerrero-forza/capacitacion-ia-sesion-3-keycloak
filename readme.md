@@ -140,9 +140,6 @@ kubectl exec -n keycloak -it $env:POD -- sh -c `
 
 echo $result | kubectl exec -n keycloak -i $env:POD -- sh -c `
 "/opt/keycloak/bin/kcadm.sh create realms -f -"
-
-# echo $result | kubectl exec -n keycloak -i $env:POD -- sh -c ` "cat > /tmp/realm.json"
-# echo $result | kubectl exec -n keycloak -i $env:POD -- sh -c "/opt/keycloak/bin/kc.sh import --file /tmp/realm.json"
 ```
 
 13. Obtener las claves secretas del Vault
