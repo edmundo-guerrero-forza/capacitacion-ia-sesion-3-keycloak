@@ -19,7 +19,7 @@ kubectl create secret generic admin-pass-keycloak --from-literal=password='PASSW
 3. Crear config map para keycloak con la ip de tu computadora
 
 ```bash
-kubectl create configmap public-keycloak --from-literal=hostname="http://192.168.1.5:8080" -n keycloak
+kubectl create configmap public-keycloak --from-literal=hostname="http://{ip_de_tu_equipo}:8080" -n keycloak
 ```
 
 4. Aplicar manifiesto
@@ -167,7 +167,7 @@ kubectl exec -n vault -i $env:POD -- sh -c "export VAULT_ADDR='http://127.0.0.1:
 kubectl exec -n vault -i $env:POD -- sh -c "export VAULT_ADDR='http://127.0.0.1:8200' && export VAULT_TOKEN=$token && vault auth enable oidc"
 
 kubectl exec -n vault -i $env:POD -- sh -c "export VAULT_ADDR='http://127.0.0.1:8200' && export VAULT_TOKEN=$token && vault write auth/oidc/config \
-  oidc_discovery_url='http://192.168.1.5:8080/realms/vault-realm' \
+  oidc_discovery_url='http://{ip_de_tu_equipo}:8080/realms/vault-realm' \
   oidc_client_id='vault' \
   oidc_client_secret='vault-client-secret'"
 
@@ -180,8 +180,8 @@ kubectl exec -n vault -i $env:POD -- sh -c "export VAULT_ADDR='http://127.0.0.1:
 kubectl exec -n vault -i $env:POD -- sh -c "export VAULT_ADDR='http://127.0.0.1:8200' && export VAULT_TOKEN=$token && vault auth enable jwt"
 
 kubectl exec -n vault -i $env:POD -- sh -c "export VAULT_ADDR='http://127.0.0.1:8200' && export VAULT_TOKEN=$token && vault write auth/jwt/config \
-  oidc_discovery_url='http://192.168.1.5:8080/realms/vault-realm' \
-  bound_issuer='http://192.168.1.5:8080/realms/vault-realm'"
+  oidc_discovery_url='http://{ip_de_tu_equipo}:8080/realms/vault-realm' \
+  bound_issuer='http://{ip_de_tu_equipo}:8080/realms/vault-realm'"
 
 kubectl exec -n vault -i $env:POD -- sh -c "export VAULT_ADDR='http://127.0.0.1:8200' && export VAULT_TOKEN=$token && vault write auth/jwt/role/keycloak \
   role_type='jwt' \
