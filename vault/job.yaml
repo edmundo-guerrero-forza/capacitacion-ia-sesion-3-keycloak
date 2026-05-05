@@ -1,0 +1,22 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vault-init
+  namespace: vault
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: init
+          image: hashicorp/vault:1.15.2
+          env:
+            - name: VAULT_ADDR
+              value: "http://vault:8200"
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Inicializando Vault..."
+              vault operator init -format=json

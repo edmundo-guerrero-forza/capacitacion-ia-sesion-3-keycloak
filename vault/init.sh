@@ -2,18 +2,27 @@
 
 export VAULT_ADDR='http://127.0.0.1:8200'
 
-echo "Vault: Iniciando."
-INIT_JSON=$(vault operator init -key-shares=5 -key-threshold=3 -format=json 2>&1)
-
-echo "Vault: Esperando a que Vault esté inicializado..."
+echo "Vault: Iniciando 2."
 while true; do
-  if vault status 2>&1 | grep -q 'Initialized.*true'; then
-    echo "Vault: Ya está inicializado."
+  INIT_JSON=$(vault operator init -key-shares=5 -key-threshold=3 -format=json 2>&1)
+  echo "INIT_JSON: $INIT_JSON"
+  if echo "$INIT_JSON" | grep -q 'unseal_keys_b64'; then
+    echo "Vault: Inicializado 2."
     break
   fi
-  echo "Vault: No inicializado, esperando 2 segundos..."
+  echo "Vault: No inicializado 2, esperando 2 segundos..."
   sleep 2
 done
+
+# echo "Vault: Esperando a que Vault esté inicializado..."
+# while true; do
+#   if vault status 2>&1 | grep -q 'Initialized.*true'; then
+echo "Vault: Ya está inicializado."
+break
+#   fi
+#   echo "Vault: No inicializado, esperando 2 segundos..."
+#   sleep 2
+# done
 
 UNSEAL_KEY_1=$(echo "$INIT_JSON" | sed -n '/"unseal_keys_b64"/,$p' | grep -o '"[^"]\+"' | sed -n '2s/"//gp')
 UNSEAL_KEY_2=$(echo "$INIT_JSON" | sed -n '/"unseal_keys_b64"/,$p' | grep -o '"[^"]\+"' | sed -n '3s/"//gp')
@@ -33,6 +42,8 @@ echo "Vault: Desbloqueado"
 
 export VAULT_TOKEN=$ROOT_TOKEN
 echo "Vault: Token Exportado"
+
+http://localhost:8080/realms/vault-realm/.well-known/openid-configuration;
 
 until wget -q --spider $KEYCLOAK_URL/realms/$KEYCLOAK_REALM/.well-known/openid-configuration; do
   echo "Vault: OIDC Servidor Esperando..."
@@ -84,8 +95,6 @@ canonical_id=$(vault write -format=json identity/group name="admin" type="extern
 echo "Vault: Grupo Creado"
 echo "canonical_id: $canonical_id"
 
-
-
 accessor=$(vault auth list -format=json \
   | sed -n '/"oidc\/"/,/}/p' \
   | sed -n 's/.*"accessor": "\(.*\)".*/\1/p')
@@ -97,5 +106,4 @@ vault write identity/group-alias \
   mount_accessor="$accessor" \
   canonical_id="$canonical_id"
 echo "Vault: Alias Creado"
-
-tail -f /dev/null
+```

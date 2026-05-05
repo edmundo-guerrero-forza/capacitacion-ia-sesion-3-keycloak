@@ -49,58 +49,120 @@ data:
     END;
     $$
     LANGUAGE plpgsql;
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: vault-init-sh
-  namespace: vault
-data:
-  init.sh: |
-    CREATE TABLE vault_kv_store (
-      parent_path TEXT COLLATE "C" NOT NULL,
-      path        TEXT COLLATE "C",
-      key         TEXT COLLATE "C",
-      value       BYTEA,
-      CONSTRAINT pkey PRIMARY KEY (path, key)
-    );
+# ---
+# apiVersion: v1
+# kind: ConfigMap
+# metadata:
+#   name: vault-init-sh
+#   namespace: vault
+# data:
+#   init.sh: |
+#     #!/bin/sh
 
-    CREATE INDEX parent_path_idx ON vault_kv_store (parent_path);
+#     export VAULT_ADDR='http://127.0.0.1:8200'
 
+#     echo "Vault: Iniciando 2."
+#     while true; do
+#       INIT_JSON=$(vault operator init -key-shares=5 -key-threshold=3 -format=json 2>&1)
+#       echo "INIT_JSON: $INIT_JSON"
+#       if echo "$INIT_JSON" | grep -q 'unseal_keys_b64'; then
+#         echo "Vault: Inicializado 2."
+#         break
+#       fi
+#       echo "Vault: No inicializado 2, esperando 2 segundos..."
+#       sleep 2
+#     done
 
-    CREATE TABLE vault_ha_locks (
-      ha_key                                      TEXT COLLATE "C" NOT NULL,
-      ha_identity                                 TEXT COLLATE "C" NOT NULL,
-      ha_value                                    TEXT COLLATE "C",
-      valid_until                                 TIMESTAMP WITH TIME ZONE NOT NULL,
-      CONSTRAINT ha_key PRIMARY KEY (ha_key)
-    );
+#     # echo "Vault: Esperando a que Vault esté inicializado..."
+#     # while true; do
+#     #   if vault status 2>&1 | grep -q 'Initialized.*true'; then
+#     #     echo "Vault: Ya está inicializado."
+#     #     break
+#     #   fi
+#     #   echo "Vault: No inicializado, esperando 2 segundos..."
+#     #   sleep 2
+#     # done
 
-    CREATE FUNCTION vault_kv_put(_parent_path TEXT, _path TEXT, _key TEXT, _value BYTEA) RETURNS VOID AS
-    $$
-    BEGIN
-        LOOP
-            -- first try to update the key
-            UPDATE vault_kv_store
-              SET (parent_path, path, key, value) = (_parent_path, _path, _key, _value)
-              WHERE _path = path AND key = _key;
-            IF found THEN
-                RETURN;
-            END IF;
-            -- not there, so try to insert the key
-            -- if someone else inserts the same key concurrently,
-            -- we could get a unique-key failure
-            BEGIN
-                INSERT INTO vault_kv_store (parent_path, path, key, value)
-                  VALUES (_parent_path, _path, _key, _value);
-                RETURN;
-            EXCEPTION WHEN unique_violation THEN
-                -- Do nothing, and loop to try the UPDATE again.
-            END;
-        END LOOP;
-    END;
-    $$
-    LANGUAGE plpgsql;
+#     UNSEAL_KEY_1=$(echo "$INIT_JSON" | sed -n '/"unseal_keys_b64"/,$p' | grep -o '"[^"]\+"' | sed -n '2s/"//gp')
+#     UNSEAL_KEY_2=$(echo "$INIT_JSON" | sed -n '/"unseal_keys_b64"/,$p' | grep -o '"[^"]\+"' | sed -n '3s/"//gp')
+#     UNSEAL_KEY_3=$(echo "$INIT_JSON" | sed -n '/"unseal_keys_b64"/,$p' | grep -o '"[^"]\+"' | sed -n '4s/"//gp')
+#     ROOT_TOKEN=$(echo "$INIT_JSON" | sed -n 's/.*"root_token":\s*"\([^"]*\)".*/\1/p')
+#     # echo "INIT_JSON: $INIT_JSON"
+#     # echo "UNSEAL_KEY_1: $UNSEAL_KEY_1"
+#     # echo "UNSEAL_KEY_2: $UNSEAL_KEY_2"
+#     # echo "UNSEAL_KEY_3: $UNSEAL_KEY_3"
+#     # echo "ROOT_TOKEN: $ROOT_TOKEN"
+#     echo "Vault: Claves Recuperadas"
+
+#     vault operator unseal $UNSEAL_KEY_1
+#     vault operator unseal $UNSEAL_KEY_2
+#     vault operator unseal $UNSEAL_KEY_3
+#     echo "Vault: Desbloqueado"
+
+#     export VAULT_TOKEN=$ROOT_TOKEN
+#     echo "Vault: Token Exportado"
+
+#     until wget -q --spider $KEYCLOAK_URL/realms/$KEYCLOAK_REALM/.well-known/openid-configuration; do
+#       echo "Vault: OIDC Servidor Esperando..."
+#       sleep 2
+#     done
+#     echo "Vault: OIDC Servidor Disponible"
+
+#     vault auth enable oidc || true
+#     echo "Vault: OIDC Habilitado"
+
+#     vault write auth/oidc/config \
+#       oidc_discovery_url="$KEYCLOAK_URL/realms/$KEYCLOAK_REALM" \
+#       oidc_client_id="$KEYCLOAK_CLIENT_ID" \
+#       oidc_client_secret="$KEYCLOAK_CLIENT_SECRET"
+#     echo "Vault: OIDC Configurado"
+
+#     vault write auth/oidc/role/keycloak \
+#       bound_audiences="vault" \
+#       allowed_redirect_uris="$VAULT_ADDR_PUBLIC/ui/vault/auth/oidc/oidc/callback" \
+#       allowed_redirect_uris="http://localhost:8250/oidc/callback" \
+#       user_claim="sub" \
+#       groups_claim='roles'
+#     echo "Vault: OIDC Role Configurado"
+
+#     vault auth enable jwt || true
+#     echo "Vault: JWT Habilitado"
+
+#     vault write auth/jwt/config \
+#       oidc_discovery_url="$KEYCLOAK_URL/realms/$KEYCLOAK_REALM" \
+#       bound_issuer="$KEYCLOAK_URL/realms/$KEYCLOAK_REALM"
+#     echo "Vault: JWT Configurado"
+
+#     vault write auth/jwt/role/keycloak \
+#       role_type="jwt" \
+#       user_claim="sub" \
+#       bound_audiences="vault" \
+#       groups_claim='roles'
+#     echo "Vault: JWT Role Configurado"
+
+#     vault policy write admin - <<EOF
+#     path "*" {
+#       capabilities = ["create", "read", "update", "delete", "list", "sudo"]
+#     }
+#     EOF
+#     echo "Vault: Politica Creado"
+
+#     canonical_id=$(vault write -format=json identity/group name="admin" type="external" policies="admin" \
+#       | sed -n 's/.*"id": "\(.*\)".*/\1/p')
+#     echo "Vault: Grupo Creado"
+#     echo "canonical_id: $canonical_id"
+
+#     accessor=$(vault auth list -format=json \
+#       | sed -n '/"oidc\/"/,/}/p' \
+#       | sed -n 's/.*"accessor": "\(.*\)".*/\1/p')
+#     echo "Vault: ACCESOR recuperado"
+#     echo "accessor: $accessor"
+
+#     vault write identity/group-alias \
+#       name="admin" \
+#       mount_accessor="$accessor" \
+#       canonical_id="$canonical_id"
+#     echo "Vault: Alias Creado"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -182,18 +244,18 @@ spec:
             limits:
               cpu: 300m
               memory: 512Mi
-          livenessProbe:
-            exec:
-              command: ["pg_isready", "-U", "vault"]
-            initialDelaySeconds: 20
-            periodSeconds: 10
-            timeoutSeconds: 5
-          readinessProbe:
-            exec:
-              command: ["pg_isready", "-U", "vault"]
-            initialDelaySeconds: 10
-            periodSeconds: 5
-            timeoutSeconds: 3
+          # livenessProbe:
+          #   exec:
+          #     command: ["pg_isready", "-U", "vault"]
+          #   initialDelaySeconds: 20
+          #   periodSeconds: 10
+          #   timeoutSeconds: 5
+          # readinessProbe:
+          #   exec:
+          #     command: ["pg_isready", "-U", "vault"]
+          #   initialDelaySeconds: 10
+          #   periodSeconds: 5
+          #   timeoutSeconds: 3
           securityContext:
             runAsUser: 999
             runAsGroup: 999
@@ -232,6 +294,27 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  name: vault
+  namespace: vault
+  labels:
+    app: vault
+spec:
+  selector:
+    app: vault
+  type: ClusterIP
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8200
+      targetPort: 8200
+    - name: https
+      protocol: TCP
+      port: 8243
+      targetPort: 8243
+---
+apiVersion: v1
+kind: Service
+metadata:
   namespace: vault
   labels:
     app: vault
@@ -265,11 +348,10 @@ spec:
       namespace: vault
     spec:
       containers:
-        - args:
-            - start
+        - command: ["vault", "server", "-config=/vault/config/vault.hcl"]
           env:
             - name: KEYCLOAK_URL
-              value: http://localhost:8080
+              value: http://keycloak.keycloak:8080
             - name: KEYCLOAK_REALM
               value: vault-realm
             - name: KEYCLOAK_CLIENT_ID
@@ -281,18 +363,25 @@ spec:
                   name: vault-client-secret
             - name: VAULT_ADDR_PUBLIC
               value: http://localhost:8200
+          volumeMounts:
+            # - name: vault-init-sh
+            #   mountPath: /init.sh
+            #   subPath: init.sh
+            - name: vault-init-hcl
+              mountPath: /vault/config/vault.hcl
+              subPath: vault.hcl
           image: hashicorp/vault:1.15.2
           imagePullPolicy: IfNotPresent
-          livenessProbe:
-            failureThreshold: 6
-            httpGet:
-              path: /health/live
-              port: 9000
-              scheme: HTTP
-            initialDelaySeconds: 200
-            periodSeconds: 10
-            successThreshold: 1
-            timeoutSeconds: 1
+          # livenessProbe:
+          #   failureThreshold: 6
+          #   httpGet:
+          #     path: /health/live
+          #     port: 9000
+          #     scheme: HTTP
+          #   initialDelaySeconds: 200
+          #   periodSeconds: 10
+          #   successThreshold: 1
+          #   timeoutSeconds: 1
           name: vault
           ports:
             - containerPort: 8200
@@ -301,16 +390,16 @@ spec:
             - containerPort: 8243
               name: https
               protocol: TCP
-          readinessProbe:
-            failureThreshold: 6
-            httpGet:
-              path: /health/ready
-              port: 9000
-              scheme: HTTP
-            initialDelaySeconds: 180
-            periodSeconds: 10
-            successThreshold: 1
-            timeoutSeconds: 1
+          # readinessProbe:
+          #   failureThreshold: 6
+          #   httpGet:
+          #     path: /health/ready
+          #     port: 8200
+          #     scheme: HTTP
+          #   initialDelaySeconds: 180
+          #   periodSeconds: 10
+          #   successThreshold: 1
+          #   timeoutSeconds: 1
           resources:
             limits:
               cpu: '1'
@@ -318,21 +407,24 @@ spec:
             requests:
               cpu: 100m
               memory: 128Mi
-          startupProbe:
-            failureThreshold: 600
-            httpGet:
-              path: /health/started
-              port: 9000
-              scheme: HTTP
-            periodSeconds: 1
-            successThreshold: 1
-            timeoutSeconds: 1
-          terminationMessagePath: /dev/termination-log
-          terminationMessagePolicy: File
+          # startupProbe:
+          #   failureThreshold: 600
+          #   httpGet:
+          #     path: /health/started
+          #     port: 9000
+          #     scheme: HTTP
+          #   periodSeconds: 1
+          #   successThreshold: 1
+          #   timeoutSeconds: 1
+          # terminationMessagePath: /dev/termination-log
+          # terminationMessagePolicy: File
       volumes:
         - name: vault-init-sh
           configMap:
             name: vault-init-sh
+        - name: vault-init-hcl
+          secret:
+            secretName: vault-init-hcl
       dnsPolicy: ClusterFirst
       restartPolicy: Always
       schedulerName: default-scheduler

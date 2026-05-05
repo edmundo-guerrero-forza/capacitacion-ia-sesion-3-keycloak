@@ -193,7 +193,10 @@ spec:
             - name: KC_HTTP_ENABLED
               value: 'true'
             - name: KC_HOSTNAME
-              value: http://localhost:8080
+              valueFrom:
+                configMapKeyRef:
+                  key: hostname
+                  name: public-keycloak
             - name: KC_HOSTNAME_STRICT
               value: 'true'
             - name: KC_HEALTH_ENABLED
